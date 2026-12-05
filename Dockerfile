@@ -1,32 +1,47 @@
+# syntax=docker/dockerfile:1
 FROM python:3.14-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends libpq5 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq5 \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /bin/
+
+RUN useradd --system --create-home --home-dir /home/app --shell /usr/sbin/nologin app
 
 WORKDIR /app
 
-ENV UV_COMPILE_BYTECODE=1
-ENV UV_LINK_MODE=copy
+ENV UV_LINK_MODE=copy \
+    PATH="/app/.venv/bin:$PATH" \
+    HOME=/home/app
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --frozen --no-install-project --no-dev
+    uv sync --frozen --no-install-project --no-dev --no-editable
 
-COPY . /app
+COPY --chown=app:app . /app
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev
+    uv sync --frozen --no-dev --no-editable --compile-bytecode \
+    && DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput
 
-ENV DJANGO_SETTINGS_MODULE=bm2.settings
-ENV ALLOWED_HOSTS=bm2.brntn.me,localhost,127.0.0.1
+RUN <<'EOF'
+cat > /usr/local/bin/run-app <<'SCRIPT'
+#!/bin/sh
+set -eu
 
-RUN DJANGO_SECRET_KEY=build-only uv run python manage.py collectstatic --noinput
+python manage.py migrate --noinput
+exec gunicorn bm2.wsgi:application \
+  --bind 0.0.0.0:8000 \
+  --access-logfile - \
+  --error-logfile -
+SCRIPT
+chmod +x /usr/local/bin/run-app
+EOF
 
-RUN useradd -m app && chown -R app /app
 USER app
 
 EXPOSE 8000
 
-CMD uv run python manage.py migrate --noinput && uv run gunicorn bm2.wsgi:application --bind 0.0.0.0:8000
+CMD ["run-app"]
