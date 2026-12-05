@@ -3,7 +3,7 @@ name = "bm2"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
-    "django>=6.0,<6.1",
+    "django==6.1.4",
     "dj-database-url>=3.0.1",
     "django-taggit>=6.1.0",
     "gunicorn",
